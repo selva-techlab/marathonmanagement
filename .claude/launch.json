@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "demo-api", "runtimeExecutable": "npm", "runtimeArgs": ["run", "demo", "-w", "apps/api"], "port": 8787 },
+    { "name": "web", "runtimeExecutable": "npm", "runtimeArgs": ["run", "start", "-w", "apps/web"], "port": 3000 }
+  ]
+}

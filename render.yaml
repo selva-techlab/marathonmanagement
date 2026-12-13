@@ -1,0 +1,39 @@
+# DEMO on Render: free, no Razorpay, WhatsApp or Supabase accounts needed.
+# Sample data only. For real registrations use render.production.yaml.
+services:
+  - type: web
+    name: marathon-demo
+    runtime: node
+    plan: free
+    region: singapore # closest to Tamil Nadu
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 24.13.0
+      - key: DEMO
+        value: "1"
+      - key: NEXT_PUBLIC_DEMO
+        value: "1"
+      - key: NEXT_PUBLIC_API_URL
+        value: /api
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        value: /api/mock
+      - key: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+        value: mock
+      - key: DEMO_ADMIN_PASSWORD # read it in the Render dashboard > Environment
+        generateValue: true
+      - key: VOLUNTEER_TOKEN_SECRET
+        generateValue: true
+      - key: TEST_DATABASE_URL
+        fromDatabase:
+          name: marathon-demo-db
+          property: connectionString
+
+databases:
+  - name: marathon-demo-db
+    databaseName: marathon_test # the demo only accepts a name ending in _test
+    plan: free # Render deletes free databases about 30 days after creation
+    region: singapore
+    ipAllowList: [] # reachable only from the service above

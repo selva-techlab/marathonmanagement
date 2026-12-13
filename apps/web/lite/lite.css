@@ -1,0 +1,4 @@
+@import "tailwindcss" source(none);
+@source "../lite";
+@source "../app/**/route.tsx";
+@import "../styles/theme.css";

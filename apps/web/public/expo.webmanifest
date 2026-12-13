@@ -1,0 +1,5 @@
+{
+  "name": "Marathon expo scanner", "short_name": "Expo scan", "start_url": "/volunteer/scan", "scope": "/volunteer/",
+  "display": "standalone", "background_color": "#ffffff", "theme_color": "#c8432b",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

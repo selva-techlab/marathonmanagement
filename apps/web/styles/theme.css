@@ -1,0 +1,71 @@
+/* Running-track red, bib yellow, black and white. Barlow is self-hosted
+   (public/fonts, OFL) and trimmed to the characters these pages use; the rupee
+   sign and Tamil come from the phone's own font. */
+@font-face { font-family: "Barlow"; font-weight: 400; font-display: swap; src: url("/fonts/barlow-regular.woff2") format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 600 800; font-display: swap; src: url("/fonts/barlow-semibold.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Condensed"; font-weight: 600 800; font-display: swap; src: url("/fonts/barlowcondensed-extrabold.woff2") format("woff2"); }
+
+@theme {
+  --color-paper: #ffffff;
+  --color-card: #f6f3ef;
+  --color-ink: #151515;
+  --color-muted: #5d5a56;
+  --color-line: #e5e1dc;
+  --color-track: #c8432b;
+  --color-track-dark: #a8341f;
+  --color-link: #a8341f;
+  --color-acc: #ffd400;   /* same in both modes, always with night text */
+  --color-night: #151515; /* same in both modes */
+  --color-alarm: #b3261e;
+  --color-alarm-bg: #fdecea;
+  --color-caution: #6b5500;
+  --color-caution-bg: #fff4b8;
+  --font-sans: "Barlow", system-ui, "Noto Sans Tamil", sans-serif;
+  --font-display: "Barlow Condensed", "Barlow", system-ui, "Noto Sans Tamil", sans-serif;
+}
+
+@layer base {
+  :root { color-scheme: light dark; }
+  /* A media query rather than light-dark(), which older Android phones lack. */
+  @media screen and (prefers-color-scheme: dark) {
+    :root {
+      --color-paper: #121212;
+      --color-card: #1c1b1a;
+      --color-ink: #f1efec;
+      --color-muted: #a9a5a0;
+      --color-line: #3a3735;
+      --color-track: #b23a24;
+      --color-track-dark: #8f2c1a;
+      --color-link: #ff9d86;
+      --color-alarm: #ff9b8f;
+      --color-alarm-bg: #3d1a16;
+      --color-caution: #ffe680;
+      --color-caution-bg: #3a3108;
+    }
+  }
+  body { background: var(--color-paper); color: var(--color-ink); }
+  h1, h2, h3 { font-family: var(--font-display); font-weight: 800; line-height: 1.05; }
+  /* Yellow alone is faint on white, so it gets a dark edge. */
+  :focus-visible { outline: 3px solid var(--color-acc); outline-offset: 2px; box-shadow: 0 0 0 2px var(--color-night); }
+  button:not(:disabled), label:has(input) { cursor: pointer; }
+  input[type="checkbox"], input[type="radio"] { accent-color: var(--color-track); }
+}
+
+@layer components {
+  /* 16px text stops iOS from zooming into a field; 48px suits a thumb. */
+  .field { @apply block w-full min-h-12 rounded-lg border-[1.5px] border-muted/60 bg-paper px-3 text-base text-ink; }
+  .field[aria-invalid="true"] { @apply border-alarm; }
+  .btn { @apply inline-flex min-h-12 items-center justify-center rounded-lg border-2 border-ink bg-ink px-5 text-base font-semibold text-paper; }
+  .btn:hover { @apply opacity-85; }
+  .btn-acc { @apply inline-flex min-h-12 items-center justify-center rounded-lg border-2 border-acc bg-acc px-6 text-base font-semibold text-night; }
+  .btn-acc:hover { @apply opacity-90; }
+  .btn-plain { @apply inline-flex min-h-12 items-center justify-center rounded-lg border-2 border-ink bg-transparent px-4 text-base font-semibold text-ink; }
+  .btn-plain:hover { @apply bg-line; }
+  .btn:disabled, .btn-acc:disabled, .btn-plain:disabled { @apply opacity-60; }
+  .btn-small { @apply min-h-10 px-3 text-sm; }
+  .panel { @apply rounded-xl border border-line bg-card p-5; }
+  .figure { @apply font-display font-extrabold leading-none; }
+  .mark { @apply inline-grid size-9 shrink-0 place-items-center rounded-full border-2 border-white bg-acc; }
+  .step-no { @apply inline-grid size-8 shrink-0 place-items-center rounded-full bg-track font-sans text-base font-bold text-white; }
+  .demo-bar { @apply bg-acc px-4 py-2 text-center text-sm font-semibold text-night print:hidden; }
+}

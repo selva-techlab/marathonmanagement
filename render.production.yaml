@@ -1,0 +1,37 @@
+# LIVE site on Render, with Supabase, Razorpay and WhatsApp. Follow README.md first.
+# In Render: New > Blueprint > choose the repository > Blueprint path: render.production.yaml
+services:
+  - type: web
+    name: marathon
+    runtime: node
+    plan: starter # paid. A free service sleeps, and would miss payment webhooks
+    region: singapore
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 24.13.0
+      - key: NEXT_PUBLIC_API_URL
+        value: /api
+      - key: VOLUNTEER_TOKEN_SECRET
+        generateValue: true
+      - key: WHATSAPP_PROVIDER
+        value: log # meta, aisensy or interakt once the template is approved
+      # Render asks for these when you create the Blueprint.
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        sync: false
+      - key: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false

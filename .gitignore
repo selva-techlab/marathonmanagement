@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.next/
+.env
+.env.local
+*.tsbuildinfo
+next-env.d.ts
+# built by apps/web/scripts/build-lite.mjs
+apps/web/public/lite/
+apps/web/lite/generated.ts

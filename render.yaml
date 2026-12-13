@@ -18,10 +18,8 @@ services:
         value: "1"
       - key: NEXT_PUBLIC_API_URL
         value: /api
-      - key: NEXT_PUBLIC_SUPABASE_URL
-        value: /api/mock
-      - key: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
-        value: mock
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
       - key: DEMO_ADMIN_PASSWORD # read it in the Render dashboard > Environment
         generateValue: true
       - key: VOLUNTEER_TOKEN_SECRET

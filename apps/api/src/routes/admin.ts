@@ -1,17 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { SIZES } from '@marathon/shared'
+import { EXPENSE_CATEGORIES, PAYMENT_MODES } from '@marathon/shared'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { requireAdmin, type AdminVars } from '../auth'
+import type { OrgVars } from '../auth'
 import type { Deps } from '../context'
 import { withRetry } from '../db'
 import { ApiError } from '../errors'
+import { audit, sendFile, sizeSchema, uuid, xlsxFile, XLSX_TYPE } from '../http'
 
-const uuid = (v: string) => {
-  if (!z.uuid().safeParse(v).success) throw new ApiError(404, 'NOT_FOUND', 'Not found.')
-  return v
-}
-const size = z.enum(SIZES)
 const count = z.number().int().min(0).max(100_000)
 
 const RECEIPT_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' } as const
@@ -21,8 +17,9 @@ const receiptPath = z.string().regex(/^\d{4}\/[0-9a-f-]{36}\.(jpg|png|webp|pdf)$
 const ledgerSchema = z.object({
   entry_type: z.enum(['EXPENSE', 'INCOME']),
   title: z.string().trim().min(1).max(200),
-  category: z.enum(['PRINTING', 'MEDALS', 'HYDRATION', 'TIMING_VENDOR', 'PERMITS', 'VENUE', 'TSHIRTS', 'OTHER', 'SPONSOR']),
+  category: z.enum(['SPONSOR', ...Object.keys(EXPENSE_CATEGORIES)]),
   vendor_name: z.string().trim().max(200).default(''),
+  paid_by: z.string().trim().max(100).default(''),
   amount: z.number().positive().max(99_999_999),
   payment_mode: z.enum(['UPI', 'CASH', 'BANK_TRANSFER']),
   payment_status: z.enum(['PENDING', 'PAID']),
@@ -30,34 +27,10 @@ const ledgerSchema = z.object({
   entry_date: z.iso.date(),
 }).refine((e) => (e.entry_type === 'INCOME') === (e.category === 'SPONSOR'), { path: ['category'], message: 'Income entries are for sponsors' })
 
-/** Quotes a CSV cell, and stops Excel from running a name like "=HYPERLINK(...)" as a formula. */
-const csvCell = (v: unknown) => {
-  let s = v == null ? '' : String(v)
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`
-  return `"${s.replace(/"/g, '""')}"`
-}
-
+/** Admin only: orders and invoices, T-shirt stock, expenses, scanner volunteers. */
 export function adminRoutes(deps: Deps) {
   const { sql, supabase, razorpay, notifier } = deps
-  const app = new Hono<AdminVars>()
-  app.use(requireAdmin(deps))
-
-  app.get('/summary', async (c) => {
-    const [[ledger], categories, [counts]] = await Promise.all([
-      sql`select * from ledger_summary`,
-      sql`select c.code, c.title, count(b.bib_number) as bibs, count(*) filter (where b.status = 'ASSIGNED') as assigned
-          from race_categories c left join bib_inventory b on b.category_id = c.id group by c.id order by c.sort_order`,
-      sql`select
-          (select count(*) from registration_orders where status = 'AWAITING_BANK_APPROVAL') as neft_waiting,
-          (select count(*) from volunteers where status = 'PENDING') as volunteers_waiting,
-          (select count(*) from registration_orders where attention_reason is not null) as orders_flagged,
-          (select count(*) from participants where tshirt_status = 'SIZE_SWAP_REQUIRED') as size_swaps,
-          (select count(*) from notifications where status = 'FAILED') as whatsapp_failed,
-          (select count(*) from participants where state = 'CONFIRMED') as runners,
-          (select count(*) from participants where bib_collected_at is not null) as kits_collected`,
-    ])
-    return c.json({ ledger, categories, counts })
-  })
+  const app = new Hono<OrgVars>()
 
   // ------------------------------------------------------- orders and NEFT ---
   app.get('/orders', async (c) => {
@@ -89,14 +62,16 @@ export function adminRoutes(deps: Deps) {
       amount_paise: z.number().int().positive(),
     }).parse(await c.req.json())
     const [row] = await withRetry(() => sql`
-      select approve_neft_order(${uuid(c.req.param('id'))}, ${b.utr}, ${b.amount_paise}, ${c.get('admin')}) as o`)
+      select approve_neft_order(${uuid(c.req.param('id'))}, ${b.utr}, ${b.amount_paise}, ${c.get('actor')}) as o`)
+    await audit(sql, c.get('actor'), 'APPROVE_TRANSFER', row!.o.order_code, { utr: b.utr, amount_paise: b.amount_paise })
     void notifier.kick()
     return c.json(row!.o)
   })
 
   app.post('/orders/:id/reject-neft', async (c) => {
     const { note } = z.object({ note: z.string().trim().min(3, 'Give a reason').max(500) }).parse(await c.req.json())
-    const [row] = await sql`select reject_neft_order(${uuid(c.req.param('id'))}, ${note}, ${c.get('admin')}) as o`
+    const [row] = await sql`select reject_neft_order(${uuid(c.req.param('id'))}, ${note}, ${c.get('actor')}) as o`
+    await audit(sql, c.get('actor'), 'REJECT_TRANSFER', row!.o.order_code, { note })
     return c.json(row!.o)
   })
 
@@ -130,25 +105,10 @@ export function adminRoutes(deps: Deps) {
     return c.json({ ok: true })
   })
 
-  /** Start list for the timing vendor and bib printing. */
-  app.get('/participants.csv', async (c) => {
-    const rows = await sql`
-      select p.bib_number, p.full_name, p.gender, p.dob, c.code, p.tshirt_size, p.tshirt_status, p.distributed_size,
-             o.order_code, i.name as institution, p.phone, p.bib_collected_at is not null as kit_collected
-      from participants p join registration_orders o on o.id = p.order_id join race_categories c on c.id = p.category_id
-      left join institutions i on i.id = o.institution_id
-      where p.state = 'CONFIRMED' order by p.bib_number nulls last`
-    const head = ['Bib', 'Name', 'Gender', 'DOB', 'Category', 'T-shirt', 'T-shirt status', 'Size given', 'Order', 'Institution', 'Phone', 'Kit collected']
-    const lines = [head, ...rows.map((r) => Object.values(r))].map((r) => r.map(csvCell).join(','))
-    c.header('content-type', 'text/csv; charset=utf-8')
-    c.header('content-disposition', 'attachment; filename="participants.csv"')
-    return c.body('﻿' + lines.join('\r\n')) // BOM, so Excel shows Tamil names correctly
-  })
-
   // ------------------------------------------------------------- T-shirts ---
   app.get('/stock', async (c) => {
-    const [sizes, swaps, conflicts] = await Promise.all([
-      sql`select * from tshirt_reconciliation order by size`,
+    const [sizes, swaps, conflicts, [settings]] = await Promise.all([
+      sql`select * from tshirt_reconciliation where active or reserved_count + distributed_count > 0 order by sort_order, size`,
       sql`select p.id, p.full_name, p.bib_number, p.tshirt_size, o.order_code, o.payer_phone
           from participants p join registration_orders o on o.id = p.order_id
           where p.tshirt_status = 'SIZE_SWAP_REQUIRED' order by o.confirmed_at limit 200`,
@@ -157,35 +117,63 @@ export function adminRoutes(deps: Deps) {
           from kit_handover_logs l join participants p on p.id = l.participant_id
           left join volunteers v on v.id = l.volunteer_id
           where l.is_conflict order by l.synced_at desc limit 50`,
+      sql`select low_stock_threshold from event_settings`,
     ])
-    return c.json({ sizes, swaps, conflicts })
+    return c.json({ sizes, swaps, conflicts, threshold: settings!.low_stock_threshold })
+  })
+
+  app.put('/stock-threshold', async (c) => {
+    const { threshold } = z.object({ threshold: count }).parse(await c.req.json())
+    await sql`update event_settings set low_stock_threshold = ${threshold}`
+    await audit(sql, c.get('actor'), 'CHANGE_SETTINGS', 'low stock threshold', { threshold })
+    return c.json({ ok: true })
   })
 
   app.put('/stock/:size', async (c) => {
     const b = z.object({ total_ordered: count, damaged_or_buffer: count }).parse(await c.req.json())
+    const size = sizeSchema.parse(c.req.param('size'))
     const [row] = await withRetry(() => sql`
-      select set_tshirt_stock(${size.parse(c.req.param('size'))}, ${b.total_ordered}, ${b.damaged_or_buffer}) as newly_reserved`)
+      select set_tshirt_stock(${size}, ${b.total_ordered}, ${b.damaged_or_buffer}) as newly_reserved`)
+    await audit(sql, c.get('actor'), 'CHANGE_STOCK', size, b)
     return c.json({ newly_reserved: row!.newly_reserved })
   })
 
   app.post('/participants/:id/size', async (c) => {
-    const b = z.object({ size }).parse(await c.req.json())
+    const b = z.object({ size: sizeSchema }).parse(await c.req.json())
     await withRetry(() => sql`select resolve_size_swap(${uuid(c.req.param('id'))}, ${b.size})`)
     return c.json({ ok: true })
   })
 
   // --------------------------------------------------------------- ledger ---
+  const entries = (query: Record<string, string | undefined>) => {
+    const day = z.union([z.literal(''), z.iso.date()]).default('')
+    const f = z.object({ category: z.string().default(''), from: day, to: day, q: z.string().trim().max(100).default('') }).parse(query)
+    const like = `%${f.q.replace(/[\\%_]/g, '\\$&')}%`
+    return sql`select * from expenses where true
+      ${f.category ? sql`and category = ${f.category}` : sql``} ${f.from ? sql`and entry_date >= ${f.from}` : sql``} ${f.to ? sql`and entry_date <= ${f.to}` : sql``}
+      ${f.q ? sql`and (title ilike ${like} or vendor_name ilike ${like} or paid_by ilike ${like})` : sql``}
+      order by entry_date desc, created_at desc limit 5000`
+  }
   app.get('/expenses', async (c) => {
-    const [entries, [summary]] = await Promise.all([
-      sql`select * from expenses order by entry_date desc, created_at desc limit 1000`,
-      sql`select * from ledger_summary`,
-    ])
-    return c.json({ entries, summary })
+    const [rows, [summary]] = await Promise.all([entries(c.req.query()), sql`select * from ledger_summary`])
+    return c.json({ entries: rows, summary })
+  })
+
+  app.get('/export/expenses.xlsx', async (c) => {
+    const rows = await entries(c.req.query())
+    await audit(sql, c.get('actor'), 'DOWNLOAD_EXPENSES', null, { rows: rows.length })
+    const total = rows.reduce((n, e) => n + (e.entry_type === 'EXPENSE' ? e.amount : 0), 0)
+    return sendFile(c, 'expenses.xlsx', XLSX_TYPE, xlsxFile('Expenses', [
+      ['Date', 'Type', 'Category', 'Description', 'Vendor or sponsor', 'Amount (₹)', 'Paid by', 'Payment mode', 'Status', 'Receipt', 'Entered by'],
+      ...rows.map((e) => [e.entry_date, e.entry_type === 'INCOME' ? 'Income' : 'Expense', EXPENSE_CATEGORIES[e.category] ?? 'Sponsor', e.title, e.vendor_name,
+        e.amount, e.paid_by, PAYMENT_MODES[e.payment_mode], e.payment_status === 'PAID' ? 'Paid' : 'Pending', e.receipt_image_url ? 'Yes' : 'No', e.created_by]),
+      [], ['', '', '', 'Total expenses', '', total],
+    ], [12, 10, 16, 32, 22, 13, 18, 14, 10, 9, 26]))
   })
 
   app.post('/expenses', async (c) => {
     const entry = ledgerSchema.parse(await c.req.json())
-    const [row] = await sql`insert into expenses ${sql({ ...entry, created_by: c.get('admin') })} returning *`
+    const [row] = await sql`insert into expenses ${sql({ ...entry, created_by: c.get('actor') })} returning *`
     return c.json(row, 201)
   })
 
@@ -197,7 +185,8 @@ export function adminRoutes(deps: Deps) {
   })
 
   app.delete('/expenses/:id', async (c) => {
-    const [row] = await sql`delete from expenses where id = ${uuid(c.req.param('id'))} returning receipt_image_url`
+    const [row] = await sql`delete from expenses where id = ${uuid(c.req.param('id'))} returning title, amount, receipt_image_url`
+    if (row) await audit(sql, c.get('actor'), 'DELETE_EXPENSE', row.title, { amount: row.amount })
     if (row?.receipt_image_url) await supabase.storage.from('receipts').remove([row.receipt_image_url])
     return c.json({ ok: true })
   })
@@ -233,7 +222,7 @@ export function adminRoutes(deps: Deps) {
   app.patch('/volunteers/:id', async (c) => {
     const { status } = z.object({ status: z.enum(['APPROVED', 'REJECTED']) }).parse(await c.req.json())
     const [row] = await sql`
-      update volunteers set status = ${status}, reviewed_by = ${c.get('admin')}, reviewed_at = now()
+      update volunteers set status = ${status}, reviewed_by = ${c.get('actor')}, reviewed_at = now()
       where id = ${uuid(c.req.param('id'))} returning id, status`
     if (!row) throw new ApiError(404, 'NOT_FOUND', 'Volunteer not found.')
     return c.json(row)

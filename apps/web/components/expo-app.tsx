@@ -87,7 +87,7 @@ function Counter({ session, onSignIn, onSignOut }: { session: Session; onSignIn:
     try {
       const { conflicts } = await sync(token)
       setLink('online')
-      if (conflicts.length) setMessage({ tone: 'warn', text: `Already served at another counter: ${conflicts.join(', ')}. Tell an organizer.` })
+      if (conflicts.length) setMessage({ tone: 'warn', text: `Already served at another counter: ${conflicts.join(', ')}. Tell an organiser.` })
     } catch (e) {
       // Nothing is lost: unsent handovers stay in the queue.
       setLink(e instanceof ApiFailure && (e.status === 401 || e.status === 403) ? 'signed-out' : 'offline')

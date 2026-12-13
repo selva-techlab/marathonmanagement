@@ -1,8 +1,8 @@
 'use client'
 import { rupees, type OrderStatus } from '@marathon/shared'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Labelled, Notice, Tag } from '../ui'
-import { adminApi, useAction, useAdmin, when } from './session'
+import { orgApi, useAction, useOrg, useSettled, when } from './session'
 
 interface Order {
   id: string
@@ -38,9 +38,8 @@ const WHATSAPP = { SENT: 'sent', QUEUED: 'in queue', FAILED: 'failed' }
 export function Orders() {
   const [view, setView] = useState<View>('neft')
   const [text, setText] = useState('')
-  const [q, setQ] = useState('')
-  useEffect(() => { const t = setTimeout(() => setQ(text.trim()), 300); return () => clearTimeout(t) }, [text])
-  const { data, error, reload } = useAdmin<{ orders: Order[] }>(`/orders?view=${view}&q=${encodeURIComponent(q)}`)
+  const q = useSettled(text.trim())
+  const { data, error, reload } = useOrg<{ orders: Order[] }>(`/orders?view=${view}&q=${encodeURIComponent(q)}`)
   return (
     <>
       <div className="mb-4 flex flex-wrap items-end gap-2">
@@ -61,7 +60,7 @@ function OrderCard({ order: o, reload }: { order: Order; reload: () => Promise<v
   const [note, setNote] = useState('')
   const [label, tone] = STATUS[o.status]
   const act = (path: string, describe: (r: { captured?: number; missing?: number }) => string) => () => void run(async () => {
-    setNote(describe(await adminApi(`/orders/${o.id}/${path}`, { method: 'POST' })))
+    setNote(describe(await orgApi(`/orders/${o.id}/${path}`, { method: 'POST' })))
     await reload()
   })
   const button = (text: string, onClick: () => void) => <button className="btn-plain btn-small" disabled={busy} onClick={onClick}>{text}</button>
@@ -101,8 +100,8 @@ function NeftReview({ order: o, reload }: { order: Order; reload: () => Promise<
     e.preventDefault()
     const f = new FormData(e.currentTarget)
     void run(async () => {
-      if (rejecting) await adminApi(`/orders/${o.id}/reject-neft`, { body: { note: f.get('note') } })
-      else await adminApi(`/orders/${o.id}/approve-neft`, { body: { utr: f.get('utr'), amount_paise: Math.round(Number(f.get('amount')) * 100) } })
+      if (rejecting) await orgApi(`/orders/${o.id}/reject-neft`, { body: { note: f.get('note') } })
+      else await orgApi(`/orders/${o.id}/approve-neft`, { body: { utr: f.get('utr'), amount_paise: Math.round(Number(f.get('amount')) * 100) } })
       await reload()
     })
   }

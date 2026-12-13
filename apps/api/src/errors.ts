@@ -1,6 +1,7 @@
 import type { Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import { AADHAAR_TAKEN } from '@marathon/shared'
 import { ZodError } from 'zod'
 
 export class ApiError extends Error {
@@ -17,7 +18,13 @@ const DB_ERRORS: Record<string, [ContentfulStatusCode, string]> = {
   AGE_OR_CATEGORY_INVALID: [422, 'These runners do not meet the age limit of their category.'],
   CATEGORY_SOLD_OUT: [409, 'Not enough places are left in this category.'],
   TSHIRT_OUT_OF_STOCK: [409, 'Not enough T-shirts are left in this size. Choose another size.'],
-  DUPLICATE_RUNNER: [409, 'These runners are already registered, or a payment for them is in progress.'],
+  DUPLICATE_AADHAAR: [409, AADHAAR_TAKEN],
+  AADHAAR_IN_PROGRESS: [409, 'A payment for this Aadhaar number is in progress on another phone. Try again in 20 minutes.'],
+  AADHAAR_REQUIRED: [422, 'Enter the Aadhaar number.'],
+  PARTICIPANT_NOT_EDITABLE: [409, 'This registration has expired or was rejected, so it cannot be changed.'],
+  CATEGORY_CHANGE_UNPAID: [409, 'The category can be changed only after payment.'],
+  BIB_ALREADY_COLLECTED: [409, 'The bib has been collected, so the category cannot be changed.'],
+  TSHIRT_ALREADY_COLLECTED: [409, 'The T-shirt has been collected. Exchange it at the kit counter instead.'],
   ORDER_NOT_FOUND: [404, 'Order not found.'],
   ORDER_NOT_AWAITING_APPROVAL: [409, 'This order is no longer waiting for approval. Refresh the list.'],
   AMOUNT_MISMATCH: [422, 'The amount received does not match the order total.'],

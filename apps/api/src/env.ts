@@ -19,6 +19,10 @@ const schema = z.object({
   RAZORPAY_WEBHOOK_SECRET: z.string().min(8),
   RAZORPAY_API_URL: url.default('https://api.razorpay.com'),
 
+  // Encrypts Aadhaar numbers. Losing or changing it makes every stored number unreadable.
+  AADHAAR_KEY: z.string().min(32, 'must be at least 32 characters'),
+  CLIENT_IP_HEADER: z.string().optional(), // for rate limits: the header your host sets with the visitor's address
+
   VOLUNTEER_TOKEN_SECRET: z.string().min(32, 'must be at least 32 characters'),
 
   WHATSAPP_PROVIDER: z.enum(['log', 'meta', 'aisensy', 'interakt']).default('log'),

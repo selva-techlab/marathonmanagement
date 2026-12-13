@@ -35,14 +35,14 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       <main class="mx-auto max-w-xl px-4 py-6">
         {o.status === 'PENDING_PAYMENT' && <>
           <p class="mb-3 text-lg">{waiting ? 'This usually takes a few seconds. The page reloads by itself.' : 'The payment has not reached us yet.'}</p>
-          <p class="mb-4">If money was debited, do not pay again. Your pass will come on WhatsApp as soon as the bank confirms, or contact the organizers with order number <strong>{o.order_code}</strong>.</p>
+          <p class="mb-4">If money was debited, do not pay again. Your pass will come on WhatsApp as soon as the bank confirms, or contact the organisers with order number <strong>{o.order_code}</strong>.</p>
           <a class="btn-plain" href={`/order/${o.id}`}>Check again</a>
           <p class="mt-6">Did not pay? <a class="font-semibold text-link underline" href="/">Go back to the form</a>.</p>
         </>}
         {o.status === 'EXPIRED' && <p class="mb-4">It was not paid in time. <a class="font-semibold text-link underline" href="/">Register again</a>. If you did pay, the order is confirmed automatically when the payment reaches us.</p>}
-        {o.status === 'REJECTED' && <p class="mb-4">The organizers wrote: “{o.review_note}”</p>}
+        {o.status === 'REJECTED' && <p class="mb-4">The organisers wrote: “{o.review_note}”</p>}
         {o.status === 'AWAITING_BANK_APPROVAL' && <>
-          <p class="mb-4">Transfer the exact amount and write <strong>{o.order_code}</strong> in the remarks. After the organizers see it in the bank, bibs are assigned and the pass goes to your WhatsApp.</p>
+          <p class="mb-4">Transfer the exact amount and write <strong>{o.order_code}</strong> in the remarks. After the organisers see it in the bank, bibs are assigned and the pass goes to your WhatsApp.</p>
           <dl class="panel mb-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
             <dt class="text-muted">Amount</dt><dd class="figure text-3xl">{rupees(o.total_amount_paise)}</dd>
             {BANK.filter(([k]) => o.bank_details?.[k]).map(([k, label]) => <><dt class="text-muted">{label}</dt><dd class="font-semibold break-words">{o.bank_details![k]}</dd></>)}

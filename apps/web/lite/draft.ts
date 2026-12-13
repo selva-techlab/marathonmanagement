@@ -1,47 +1,31 @@
-import type { BulkRow, OrderType, Runner, SizeShortage } from '@marathon/shared'
-
-export interface Bulk {
-  fileName: string
-  runners: Runner[] // valid rows only
-  problems: Pick<BulkRow, 'row' | 'errors'>[]
-  shortages: SizeShortage[]
-}
+import type { Runner } from '@marathon/shared'
 
 export interface Draft {
-  type: OrderType
-  payer: { name: string; phone: string; email: string }
-  solo: Runner
-  group: Runner[]
-  institution: { name: string; kind: string; gstin: string; address: string }
-  bulk: Bulk | null
-  /** The last submission, so pressing Pay again (even after a reload) reuses the same order. */
-  attempt: { key: string; body: string } | null
+  payer: { phone: string; email: string }
+  emergency: { name: string; phone: string } // one for the whole form
+  runners: Participant[]
 }
+export type Participant = Omit<Runner, 'emergency_name' | 'emergency_phone' | 'phone'>
 
-export const blankRunner = (): Runner => ({
-  full_name: '', dob: '', gender: '' as Runner['gender'], category_code: '', tshirt_size: '' as Runner['tshirt_size'], aadhaar_last4: '',
+export const blankRunner = (): Participant => ({
+  full_name: '', aadhaar: '', dob: '', gender: '' as Runner['gender'], category_code: '', tshirt_size: '', blood_group: '',
 })
-export const blankDraft = (): Draft => ({
-  type: 'INDIVIDUAL',
-  payer: { name: '', phone: '', email: '' },
-  solo: blankRunner(),
-  group: [blankRunner(), blankRunner()],
-  institution: { name: '', kind: '', gstin: '', address: '' },
-  bulk: null,
-  attempt: null,
-})
+export const blankDraft = (): Draft => ({ payer: { phone: '', email: '' }, emergency: { name: '', phone: '' }, runners: [blankRunner()] })
 
-const KEY = 'marathon-draft-v1'
+const KEY = 'marathon-draft-v2', OLD_KEY = 'marathon-draft-v1'
 
 // Storage can be full or blocked (private mode). The form must work regardless.
 export function loadDraft(): Draft | null {
   try {
+    localStorage.removeItem(OLD_KEY)
     const saved = localStorage.getItem(KEY)
     return saved ? { ...blankDraft(), ...(JSON.parse(saved) as Draft) } : null
   } catch { return null }
 }
+/** Family phones are shared, so Aadhaar numbers are never kept on the device: they are typed again after a reload. */
 export function saveDraft(d: Draft) {
-  try { localStorage.setItem(KEY, JSON.stringify(d)) } catch { /* keep going without it */ }
+  const safe: Draft = { ...d, runners: d.runners.map((r) => ({ ...r, aadhaar: '' })) }
+  try { localStorage.setItem(KEY, JSON.stringify(safe)) } catch { /* keep going without it */ }
 }
 export function clearDraft() {
   try { localStorage.removeItem(KEY) } catch { /* nothing to clear */ }

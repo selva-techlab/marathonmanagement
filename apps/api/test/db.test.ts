@@ -7,10 +7,11 @@ const sql = postgres(TEST_URL, { max: 40, prepare: false, onnotice: () => {} })
 beforeEach(resetDatabase)
 afterAll(() => sql.end())
 
-type Runner = { full_name: string; dob: string; gender: string; category_code: string; tshirt_size: string }
+type Runner = { full_name: string; dob: string; gender: string; category_code: string; tshirt_size: string; aadhaar: string; aadhaar_hash: string; aadhaar_last4: string }
 let n = 0
 const runner = (over: Partial<Runner> = {}): Runner => ({
-  full_name: `Runner ${++n}`, dob: '1995-06-15', gender: 'M', category_code: '10K', tshirt_size: 'M', ...over,
+  full_name: `Runner ${++n}`, dob: '1995-06-15', gender: 'M', category_code: '10K', tshirt_size: 'M',
+  aadhaar: 'ciphertext', aadhaar_hash: `hash${n}`, aadhaar_last4: String(n % 10000).padStart(4, '0'), ...over,
 })
 const payload = (participants: Runner[], over: Record<string, unknown> = {}) => ({
   idempotency_key: randomUUID(), payload_hash: 'h',
@@ -26,7 +27,6 @@ const handover = async (events: object[]) =>
 const stock = async (size: string) => (await sql`select * from tshirt_reconciliation where size = ${size}`)[0] as any
 const people = async (o: any) => (await sql`select * from participants where order_id = ${o.id} order by position`) as any[]
 const orderRow = async (o: any) => (await sql`select * from registration_orders where id = ${o.id}`)[0] as any
-const institution = { name: 'Govt School', kind: 'SCHOOL', gstin: '', address: '' }
 
 test('simultaneous double click creates one order', async () => {
   const p = payload([runner()])
@@ -71,20 +71,75 @@ test('bibs run out: payment still confirms, order is flagged, retry fixes it', a
   expect((await orderRow(flagged[0])).attention_reason).toBeNull()
 })
 
-test('duplicate runner: paid blocks, abandoned checkout by the same payer gives way, late payment is handled', async () => {
+test('one Aadhaar, one live registration: paid blocks, an abandoned checkout by the same payer gives way, late payment is handled', async () => {
   const r = runner({ full_name: 'Kavitha R' })
+  const elsewhere = { payer: { name: 'X', phone: '9000000000', email: '' } }
   const first = await create(payload([r]))
-  await expect(create(payload([{ ...r, full_name: ' KAVITHA r ' }], { payer: { name: 'X', phone: '9000000000' } })))
-    .rejects.toThrow('DUPLICATE_RUNNER')
+  await expect(create(payload([{ ...r, full_name: 'Someone Else', category_code: '5K' }], elsewhere))).rejects.toThrow('AADHAAR_IN_PROGRESS')
   const second = await create(payload([r]))
   expect((await orderRow(first)).status).toBe('EXPIRED')
   await pay(second)
-  await expect(create(payload([r]))).rejects.toThrow('DUPLICATE_RUNNER')
-  await create(payload([{ ...r, category_code: '5K' }])) // another category is allowed
+  await expect(create(payload([r]))).rejects.toThrow('DUPLICATE_AADHAAR')
+  await expect(create(payload([{ ...r, category_code: '5K' }]))).rejects.toThrow('DUPLICATE_AADHAAR')
+  await create(payload([runner({ full_name: 'Kavitha R' })])) // same name, birth date and mobile, another Aadhaar: a different person
 
   await pay(first) // the old checkout tab was still open
   expect((await people(first))[0]).toMatchObject({ state: 'DUPLICATE', bib_number: null })
   expect((await orderRow(first)).attention_reason).toContain('refund')
+})
+
+test('the database itself refuses a second live row with the same Aadhaar, and any row without one', async () => {
+  const [a, b] = [await create(payload([runner()])), await create(payload([runner()]))]
+  const [pa] = await people(a)
+  await expect(sql`update participants set aadhaar_hash = ${pa.aadhaar_hash} where order_id = ${b.id}`).rejects.toThrow('participants_aadhaar_unique')
+  const same = runner()
+  const results = await Promise.allSettled(Array.from({ length: 8 }, (_, i) => create(payload([same], { payer: { name: 'X', phone: `900000000${i}`, email: '' } }))))
+  expect(results.filter((x) => x.status === 'fulfilled')).toHaveLength(1)
+  await expect(create(payload([runner({ aadhaar_hash: '' })]))).rejects.toThrow('AADHAAR_REQUIRED')
+  await expect(sql`delete from audit_logs where false`).resolves.toBeDefined()
+  await sql`insert into audit_logs (actor, action) values ('a', 'X')`
+  await expect(sql`delete from audit_logs`).rejects.toThrow('append-only')
+})
+
+test('editing: category moves the bib, size moves the reservation, the change is logged, bad edits are refused', async () => {
+  const o = await create(payload([runner({ full_name: 'Old Name' }), runner()]))
+  const edit = (id: string, p: object) => sql`select edit_participant(${id}, ${sql.json(p as never)}, 'admin')`
+  const [unpaid] = await people(o)
+  await expect(edit(unpaid.id, { category_code: '5K' })).rejects.toThrow('CATEGORY_CHANGE_UNPAID')
+  await pay(o)
+  const [p, other] = await people(o)
+  const [m, l] = [await stock('M'), await stock('L')]
+  await edit(p.id, { full_name: 'New Name', category_code: '5K', tshirt_size: 'L' })
+  const [now] = await people(o)
+  expect(now).toMatchObject({ full_name: 'New Name', bib_number: 'A0001', tshirt_size: 'L', tshirt_status: 'RESERVED' })
+  expect((await sql`select status, participant_id from bib_inventory where bib_number = ${p.bib_number}`)[0]).toEqual({ status: 'AVAILABLE', participant_id: null })
+  expect([(await stock('M')).reserved_count, (await stock('L')).reserved_count]).toEqual([m.reserved_count - 1, l.reserved_count + 1])
+  const [log] = await sql`select * from audit_logs where entity_id = ${p.registration_no}`
+  expect(log).toMatchObject({ actor: 'admin', detail: { full_name: ['Old Name', 'New Name'], category: ['10K', '5K'], tshirt_size: ['M', 'L'] } })
+  await expect(edit(p.id, { aadhaar: 'c', aadhaar_hash: other.aadhaar_hash, aadhaar_last4: '0001' })).rejects.toThrow('DUPLICATE_AADHAAR')
+  await expect(edit(p.id, { dob: '2015-01-01', category_code: '21K' })).rejects.toThrow('AGE_OR_CATEGORY_INVALID')
+  await edit(p.id, { gender: now.gender }) // nothing changed, nothing logged
+  expect((await sql`select count(*)::int n from audit_logs where entity_id = ${p.registration_no}`)[0]!.n).toBe(1)
+})
+
+test('bulk import: paid offline and free confirm at once, invoice waits', async () => {
+  const [i] = await sql`insert into institutions (name, kind, contact_person, contact_phone) values ('School', 'SCHOOL', 'HM', '9876543210') returning id`
+  const go = (method: string, ref = '') => sql`select import_bulk_order(${sql.json(payload([runner(), runner()], { order_type: 'INSTITUTION', payment_method: method, institution_id: i!.id }) as never)}, ${ref}, 'admin') o`.then((x) => x[0]!.o)
+  const offline = await go('OFFLINE', 'RCPT1')
+  expect([offline.status, offline.total_amount_paise]).toEqual(['CONFIRMED', 100000])
+  expect((await people(offline))[0]).toMatchObject({ registration_source: 'bulk', institution_id: i!.id, bib_number: 'B0001' })
+  await expect(go('OFFLINE', 'RCPT1')).rejects.toThrow('UTR_ALREADY_USED')
+  const free = await go('FREE')
+  expect([free.status, free.total_amount_paise]).toEqual(['CONFIRMED', 0])
+  expect((await go('NEFT')).status).toBe('AWAITING_BANK_APPROVAL')
+})
+
+test('registration dates: closed outside them for the public, open for organisers', async () => {
+  await sql`update event_settings set registration_opens = '2099-01-01'`
+  await expect(create(payload([runner()]))).rejects.toThrow('REGISTRATION_CLOSED')
+  await create(payload([runner()], { order_type: 'INSTITUTION', payment_method: 'NEFT' }))
+  await sql`update event_settings set registration_opens = (now() at time zone 'Asia/Kolkata')::date, registration_closes = (now() at time zone 'Asia/Kolkata')::date`
+  await create(payload([runner()]))
 })
 
 test('expired order paid late is still honoured', async () => {
@@ -105,16 +160,16 @@ test('wrong amount does not confirm; second payment is flagged for refund', asyn
 })
 
 test('order checks: age, size stock, sold out', async () => {
-  await expect(create(payload([runner({ dob: '2012-01-01', category_code: '21.1K' })]))).rejects.toThrow('AGE_OR_CATEGORY_INVALID')
+  await expect(create(payload([runner({ dob: '2012-01-01', category_code: '21K' })]))).rejects.toThrow('AGE_OR_CATEGORY_INVALID')
   await sql`update tshirt_inventory set total_ordered = 1, damaged_or_buffer = 0 where size = 'XS'`
   await expect(create(payload([runner({ tshirt_size: 'XS' }), runner({ tshirt_size: 'XS' })]))).rejects.toThrow('TSHIRT_OUT_OF_STOCK')
   await sql`update bib_inventory set status = 'BLOCKED' where bib_number like 'C%'`
-  await expect(create(payload([runner({ category_code: '21.1K' })]))).rejects.toThrow('CATEGORY_SOLD_OUT')
+  await expect(create(payload([runner({ category_code: '21K' })]))).rejects.toThrow('CATEGORY_SOLD_OUT')
 })
 
 test('NEFT approval: exact amount, unique UTR, reject frees runners', async () => {
   const r = runner()
-  const neft = (rs: Runner[]) => create(payload(rs, { order_type: 'INSTITUTION', payment_method: 'NEFT', institution }))
+  const neft = (rs: Runner[]) => create(payload(rs, { order_type: 'INSTITUTION', payment_method: 'NEFT' }))
   const a = await neft([r]), b = await neft([runner()])
   expect(a.status).toBe('AWAITING_BANK_APPROVAL')
   const approve = (o: any, utr: string, amt = o.total_amount_paise) => sql`select approve_neft_order(${o.id}, ${utr}, ${amt}, 'admin')`

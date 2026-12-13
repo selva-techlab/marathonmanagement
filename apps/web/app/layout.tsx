@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from 'next'
 import './globals.css'
 
-// Volunteer and organizer screens. Runner-facing pages are route handlers (see lite/).
+// Volunteer and organiser screens. Runner-facing pages are route handlers (see lite/).
 export const metadata: Metadata = { title: 'Marathon', robots: { index: false }, icons: '/icon.svg' }
 export const viewport: Viewport = { themeColor: '#c8432b' }
 

@@ -26,7 +26,7 @@ export async function GET() {
     </>,
     {
       title: config ? `Register for ${config.event_name}` : 'Marathon registration',
-      description: config ? `${config.event_name}, ${longDate(config.event_date)} at ${config.venue}. Register yourself, your family or your institution.` : undefined,
+      description: config ? `${config.event_name}, ${longDate(config.event_date)} at ${config.venue}. Register yourself and your family online.` : undefined,
       // Lets a CDN absorb a burst of visitors.
       cache: config ? 'public, max-age=0, s-maxage=30, stale-while-revalidate=300' : 'no-store',
       boot: { config, api: PUBLIC_API },

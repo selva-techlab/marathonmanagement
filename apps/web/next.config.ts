@@ -8,6 +8,7 @@ const config: NextConfig = {
     if (!process.env.NEXT_PUBLIC_API_URL?.startsWith('/')) return []
     return [{ source: '/api/:path*', destination: `${process.env.API_INTERNAL_URL ?? 'http://127.0.0.1:8787'}/:path*` }]
   },
+  async redirects() { return [{ source: '/admin', destination: '/organiser', permanent: false }] }, // the old address
   async headers() {
     return [
       {

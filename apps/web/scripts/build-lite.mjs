@@ -1,6 +1,5 @@
 /**
- * Builds the runner-facing pages: a Preact bundle in public/lite (SheetJS split
- * into its own file, fetched only when a school picks an Excel file) and the
+ * Builds the runner-facing pages: a Preact bundle in public/lite and the
  * Tailwind CSS, which the route handlers inline into the HTML.
  */
 import { execFileSync } from 'node:child_process'

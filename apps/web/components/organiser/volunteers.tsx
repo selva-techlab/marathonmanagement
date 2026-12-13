@@ -1,23 +1,24 @@
 'use client'
 import { VOLUNTEER_ROLES, type VolunteerRole } from '@marathon/shared'
 import { Notice, Tag } from '../ui'
-import { adminApi, useAction, useAdmin } from './session'
+import { orgApi, useAction, useOrg } from './session'
 
 interface Volunteer { id: string; full_name: string; phone: string; role: VolunteerRole; status: 'PENDING' | 'APPROVED' | 'REJECTED'; handovers: number }
 const STATUS = { PENDING: ['Waiting', 'warn'], APPROVED: ['Approved', 'ok'], REJECTED: ['No access', 'bad'] } as const
 
 export function Volunteers() {
-  const { data, error, reload } = useAdmin<{ volunteers: Volunteer[] }>('/volunteers')
+  const { data, error, reload } = useOrg<{ volunteers: Volunteer[] }>('/volunteers')
   const action = useAction()
   if (error) return <Notice tone="bad">{error}</Notice>
   if (!data) return <p>Loading…</p>
   const set = (v: Volunteer, status: 'APPROVED' | 'REJECTED') => () => void action.run(async () => {
-    await adminApi(`/volunteers/${v.id}`, { method: 'PATCH', body: { status } })
+    await orgApi(`/volunteers/${v.id}`, { method: 'PATCH', body: { status } })
     await reload()
   })
   return (
     <section className="panel overflow-x-auto">
-      <h2 className="mb-2 text-2xl">Volunteers</h2>
+      <h2 className="text-2xl">Scanner volunteers</h2>
+      <p className="mb-3 text-muted">They sign up by phone number and scan passes at the kit counter, also without internet. Approve them here.</p>
       {action.error && <Notice tone="bad">{action.error}</Notice>}
       {data.volunteers.length ? (
         <table className="w-full min-w-[42rem]">

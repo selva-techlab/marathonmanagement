@@ -1,11 +1,12 @@
 /** @jsxImportSource preact */
+import { maskedAadhaar } from '@marathon/shared'
 import QRCode from 'qrcode'
 import { API_URL, Hero, htmlPage, longDate, Message } from '@/lite/html'
 
 interface Pass {
   event: { event_name: string; event_date: string; venue: string; expo_info: string }
   order_code: string; payer_name: string; master_token: string | null
-  runners: { full_name: string; bib_number: string | null; tshirt_size: string; tshirt_status: string; qr_token: string; collected: boolean; category_code: string }[]
+  runners: { registration_no: string; aadhaar_last4: string | null; full_name: string; bib_number: string | null; tshirt_size: string; tshirt_status: string; qr_token: string; collected: boolean; category_code: string }[]
 }
 
 const Qr = ({ svg, label }: { svg: string; label: string }) => <div role="img" aria-label={label} class="mx-auto w-full max-w-60" dangerouslySetInnerHTML={{ __html: svg }} />
@@ -48,6 +49,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
                   <p class="figure inline-block rounded-lg bg-acc px-3 py-1.5 text-4xl text-night">{r.bib_number ?? 'Bib at expo'}</p>
                   <p class="mt-2 font-semibold">{r.full_name}</p>
                   <p class="text-muted">{r.category_code}, T-shirt {r.tshirt_size}{r.collected && ', kit collected'}</p>
+                  <p class="text-sm text-muted">ID {r.registration_no}{r.aadhaar_last4 && <><br />Aadhaar {maskedAadhaar(r.aadhaar_last4)}</>}</p>
                 </div>
                 {codes && several && <div class="w-28 shrink-0"><Qr svg={codes[i]!} label={`QR code for ${r.full_name}`} /></div>}
               </div>

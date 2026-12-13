@@ -20,7 +20,7 @@ export function VolunteerForm() {
     setBusy(false)
   }
 
-  if (done) return <Notice tone="ok"><strong>Thank you, you are registered.</strong> An organizer will approve you soon. Remember your PIN: kit counter volunteers sign in to the scanner with it.</Notice>
+  if (done) return <Notice tone="ok"><strong>Thank you, you are registered.</strong> An organiser will approve you soon. Remember your PIN: kit counter volunteers sign in to the scanner with it.</Notice>
   return (
     <form onSubmit={submit} className="panel space-y-4">
       <Labelled label="Full name"><input name="full_name" className="field" required minLength={2} maxLength={100} autoComplete="name" /></Labelled>

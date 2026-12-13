@@ -13,6 +13,7 @@ export async function resetDatabase() {
   const file = (name: string) => readFileSync(new URL(`../../../supabase/${name}`, import.meta.url), 'utf8')
   await sql.unsafe('drop schema public cascade; create schema public')
   await sql.unsafe(file('schema.sql'))
+  await sql.unsafe(file('migrations/002_organiser_portal.sql'))
   await sql.unsafe(file('seed.sql'))
   await sql.end()
 }

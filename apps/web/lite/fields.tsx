@@ -1,7 +1,7 @@
 /** @jsxImportSource preact */
-import { rupees, SIZES, type Category, type FieldErrors, type PublicConfig, type Runner } from '@marathon/shared'
+import { ageOn, BLOOD_GROUPS, eligible, isRealDate, rupees, type Category, type FieldErrors, type PublicConfig } from '@marathon/shared'
 import type { ComponentChildren } from 'preact'
-import { useState } from 'preact/hooks'
+import type { Participant } from './draft'
 
 export function Field({ id, label, hint, error, children }: {
   id: string; label: string; hint?: string; error?: string; children: ComponentChildren
@@ -19,8 +19,8 @@ export const Problem = ({ id, text }: { id?: string; text?: string }) =>
   text ? <p id={id} class="mt-1 text-sm font-semibold text-alarm">{text}</p> : null
 
 type InputProps = {
-  id: string; label: string; hint?: string; error?: string; value: string; onInput: (v: string) => void
-  type?: 'text' | 'tel' | 'email'; inputMode?: 'numeric' | 'tel' | 'email' | 'text'; autoComplete?: string; maxLength?: number; placeholder?: string
+  id: string; label: string; hint?: string; error?: string; value: string; onInput: (v: string) => void; onBlur?: (e: { currentTarget: HTMLInputElement }) => void
+  min?: string; max?: string; type?: 'text' | 'tel' | 'email' | 'date'; inputMode?: 'numeric' | 'tel' | 'email' | 'text'; autoComplete?: string; maxLength?: number; placeholder?: string
 }
 export function TextField({ id, label, hint, error, onInput, type, ...input }: InputProps) {
   return (
@@ -31,40 +31,27 @@ export function TextField({ id, label, hint, error, onInput, type, ...input }: I
   )
 }
 
-/** Typed as DD/MM/YYYY on the number pad: far quicker than scrolling a date picker back 40 years. */
-function DobField({ id, value, error, onChange }: { id: string; value: string; error?: string; onChange: (iso: string) => void }) {
-  const shown = /^\d{4}-\d\d-\d\d$/.test(value) ? value.split('-').reverse().join('/') : value
-  return (
-    <TextField id={id} label="Date of birth" hint="DD/MM/YYYY" error={error} value={shown} inputMode="numeric" maxLength={10} autoComplete="off"
-      onInput={(v) => {
-        const d = v.replace(/\D/g, '').slice(0, 8)
-        if (d.length === 8) return onChange(`${d.slice(4)}-${d.slice(2, 4)}-${d.slice(0, 2)}`)
-        // Add the slash only while typing forward, so backspace can pass it.
-        const typing = v.length > shown.length
-        onChange(d.slice(0, 2) + (d.length > 2 || (d.length === 2 && typing) ? '/' : '') + d.slice(2, 4)
-          + (d.length > 4 || (d.length === 4 && typing) ? '/' : '') + d.slice(4))
-      }} />
-  )
-}
-
-function CategoryPicker({ id, categories, value, error, onChange }: {
-  id: string; categories: Category[]; value: string; error?: string; onChange: (v: string) => void
+function CategoryPicker({ id, categories, allowed, value, error, onChange }: {
+  id: string; categories: Category[]; allowed: Category[]; value: string; error?: string; onChange: (v: string) => void
 }) {
   return (
     <fieldset class="mb-4">
-      <legend class="mb-2 font-semibold">Distance</legend>
+      <legend class="mb-2 font-semibold">Race category</legend>
       <div class="grid grid-cols-3 gap-2 sm:gap-3">
-        {categories.map((c, i) => (
+        {categories.map((c, i) => {
+          const off = c.sold_out || !allowed.includes(c)
+          return (
           <label key={c.code} class={`relative flex flex-col gap-1 rounded-xl border-2 bg-paper p-3 sm:p-4 ${
-            value === c.code ? 'border-track ring-3 ring-track/25' : 'border-line'} ${c.sold_out ? 'opacity-50' : ''} has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-acc`}>
-            <input type="radio" name={id} id={i === 0 ? id : undefined} value={c.code} checked={value === c.code} disabled={c.sold_out}
+            value === c.code ? 'border-track ring-3 ring-track/25' : 'border-line'} ${off ? 'opacity-50' : ''} has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-acc`}>
+            <input type="radio" name={id} id={i === 0 ? id : undefined} value={c.code} checked={value === c.code} disabled={off}
               class="sr-only" onChange={() => onChange(c.code)} />
             {value === c.code && <span class="absolute -top-2 -right-2 grid size-6 place-items-center rounded-full bg-track"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 4.5" fill="none" stroke="#fff" stroke-width="2.5" /></svg></span>}
             <span class="figure text-3xl sm:text-[2.75rem]">{c.code}</span>
-            <span class="text-xs leading-snug text-muted sm:text-sm">{c.title}<br />{c.min_age}+ years</span>
+            <span class="text-xs leading-snug text-muted sm:text-sm">{c.title}<br />{c.max_age < 80 ? `${c.min_age} to ${c.max_age}` : `${c.min_age}+`} years</span>
             <span class="mt-auto text-lg font-bold">{c.sold_out ? 'Full' : rupees(c.fee_paise)}</span>
           </label>
-        ))}
+          )
+        })}
       </div>
       <Problem text={error} />
     </fieldset>
@@ -91,26 +78,38 @@ function Chips<T extends string>({ id, legend, hint, options, value, error, onCh
   )
 }
 
-export function RunnerFields({ id, runner, errors, config, onChange }: {
-  id: string; runner: Runner; errors: FieldErrors; config: PublicConfig; onChange: (patch: Partial<Runner>) => void
+export function RunnerFields({ id, runner, errors, config, onChange, onAadhaarDone }: {
+  id: string; runner: Participant; errors: FieldErrors; config: PublicConfig; onChange: (patch: Partial<Participant>) => void; onAadhaarDone: (v: string) => void
 }) {
-  const [showAadhaar, setShowAadhaar] = useState(!!runner.aadhaar_last4)
+  const allowed = eligible(runner.dob, config)
+  const setDob = (dob: string) => {
+    // A distance the new age does not allow is taken back, rather than failing at payment.
+    const still = eligible(dob, config).some((c) => c.code === runner.category_code)
+    onChange({ dob, ...(!still && { category_code: '' }) })
+  }
+  const age = isRealDate(runner.dob) ? ageOn(runner.dob, config.event_date) : null
   return (
     <>
-      <CategoryPicker id={`${id}-category_code`} categories={config.categories} value={runner.category_code} error={errors.category_code}
-        onChange={(category_code) => onChange({ category_code })} />
-      <TextField id={`${id}-full_name`} label="Runner’s full name" value={runner.full_name} error={errors.full_name} maxLength={100}
+      <TextField id={`${id}-full_name`} label="Full name" hint="(as on Aadhaar)" value={runner.full_name} error={errors.full_name} maxLength={100}
         autoComplete="off" onInput={(full_name) => onChange({ full_name })} />
-      <DobField id={`${id}-dob`} value={runner.dob} error={errors.dob} onChange={(dob) => onChange({ dob })} />
+      <TextField id={`${id}-aadhaar`} label="Aadhaar number" hint="(12 digits)" value={runner.aadhaar} error={errors.aadhaar} inputMode="numeric" maxLength={14} autoComplete="off"
+        onInput={(v) => onChange({ aadhaar: v.replace(/\D/g, '').slice(0, 12).replace(/(\d{4})(?=\d)/g, '$1 ') })} onBlur={(e) => onAadhaarDone(e.currentTarget.value)} />
+      <TextField id={`${id}-dob`} label="Date of birth" type="date" value={runner.dob} error={errors.dob} min="1925-01-01" max={config.event_date} onInput={setDob} />
+      {age !== null && age >= 0 && age < 110 && <p class="-mt-2 mb-4 text-sm text-muted">Age on race day: <strong class="text-ink">{age}</strong>. {allowed.length ? `Can enter ${allowed.map((c) => c.code).join(', ')}.` : 'No race is open for this age.'}</p>}
       <Chips id={`${id}-gender`} legend="Gender" value={runner.gender} error={errors.gender} onChange={(gender) => onChange({ gender })}
         options={[{ value: 'M', label: 'Male' }, { value: 'F', label: 'Female' }, { value: 'O', label: 'Other' }]} />
+      <CategoryPicker id={`${id}-category_code`} categories={config.categories} allowed={allowed} value={runner.category_code} error={errors.category_code}
+        onChange={(category_code) => onChange({ category_code })} />
       <Chips id={`${id}-tshirt_size`} legend="T-shirt size" value={runner.tshirt_size} error={errors.tshirt_size}
         onChange={(tshirt_size) => onChange({ tshirt_size })}
-        options={SIZES.map((s) => ({ value: s, label: s, off: (config.stock[s] ?? 0) <= 0 }))} />
-      {showAadhaar || runner.aadhaar_last4
-        ? <TextField id={`${id}-aadhaar_last4`} label="Aadhaar, last 4 digits" hint="(optional)" value={runner.aadhaar_last4} error={errors.aadhaar_last4}
-            inputMode="numeric" maxLength={4} autoComplete="off" onInput={(v) => onChange({ aadhaar_last4: v.replace(/\D/g, '').slice(0, 4) })} />
-        : <button type="button" class="mb-2 min-h-10 font-semibold text-link underline" onClick={() => setShowAadhaar(true)}>Add last 4 digits of Aadhaar (faster kit pickup)</button>}
+        options={config.sizes.map((s) => ({ value: s, label: s, off: (config.stock[s] ?? 0) <= 0 }))} />
+      <Field id={`${id}-blood_group`} label="Blood group" hint="(optional)" error={errors.blood_group}>
+        <select id={`${id}-blood_group`} class="field" value={runner.blood_group} onChange={(e) => onChange({ blood_group: e.currentTarget.value })}>
+          <option value="">Choose</option>
+          {BLOOD_GROUPS.map((b) => <option key={b} value={b}>{b}</option>)}
+          <option value="UNKNOWN">Don’t know</option>
+        </select>
+      </Field>
     </>
   )
 }

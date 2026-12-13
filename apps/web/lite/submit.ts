@@ -1,6 +1,3 @@
-import { readBulkSheet, type BulkReport, type PublicConfig } from '@marathon/shared'
-import type { Bulk } from './draft'
-
 export class RequestError extends Error {
   constructor(readonly status: number, message: string, readonly code = '', readonly detail: unknown = null) { super(message) }
 }
@@ -36,45 +33,10 @@ export async function post<T>(url: string, body: unknown, onRetry?: () => void):
   }
 }
 
-// ---------------------------------------------------------------- bulk -------
-
-const toBulk = (fileName: string, r: BulkReport): Bulk => ({
-  fileName, shortages: r.shortages,
-  runners: r.rows.filter((x) => !x.errors.length).map((x) => x.runner),
-  problems: r.rows.filter((x) => x.errors.length).map(({ row, errors }) => ({ row, errors })),
-})
-
-export async function readExcel(file: File, config: PublicConfig, api: string): Promise<Bulk> {
-  if (file.size > 2 * 1024 * 1024) throw new Error('This file is larger than 2 MB. Use the template, without pictures.')
-
-  // Parsed here and never uploaded, so full Aadhaar numbers stay on this device.
-  let xlsx: typeof import('xlsx')
-  try {
-    const mod = await import('xlsx/dist/xlsx.mini.min.js')
-    xlsx = mod.default ?? mod
-  } catch {
-    throw new Error('The Excel reader did not download. Check the internet and choose the file again.')
-  }
-
-  let cells: unknown[][]
-  try {
-    const book = xlsx.read(await file.arrayBuffer(), { type: 'array', sheets: 0, cellFormula: false, cellHTML: false })
-    cells = xlsx.utils.sheet_to_json(book.Sheets[book.SheetNames[0]!]!, { header: 1, raw: true, defval: '' })
-  } catch {
-    throw new Error('This file could not be read. Save it as .xlsx and choose it again.')
-  }
-  const local = readBulkSheet(cells, config)
-  if (local.fatal) throw new Error(local.fatal)
-
-  // The server adds what only it knows: live stock and runners already registered.
-  const good = local.rows.filter((r) => !r.errors.length)
-  if (good.length) {
-    const checked = await post<BulkReport>(`${api}/public/bulk/validate`, { runners: good.map((r) => r.runner) })
-    checked.rows.forEach((r, i) => good[i]!.errors.push(...r.errors))
-    local.shortages = checked.shortages
-  }
-  return toBulk(file.name, local)
-}
+/** True only when the server says so. */
+export const isRegistered = (aadhaar: string, api: string): Promise<boolean> =>
+  fetch(`${api}/public/aadhaar-check`, { method: 'POST', body: JSON.stringify({ aadhaar }), headers: { 'content-type': 'application/json' } })
+    .then(async (r) => r.ok && (await r.json()).registered === true).catch(() => false)
 
 // -------------------------------------------------------------- checkout -----
 

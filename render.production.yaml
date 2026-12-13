@@ -16,13 +16,15 @@ services:
         value: /api
       - key: VOLUNTEER_TOKEN_SECRET
         generateValue: true
+      # Encrypts Aadhaar numbers. After the first deploy copy its value somewhere safe, and never change it:
+      # without it the stored numbers cannot be read.
+      - key: AADHAAR_KEY
+        generateValue: true
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
       - key: WHATSAPP_PROVIDER
         value: log # meta, aisensy or interakt once the template is approved
       # Render asks for these when you create the Blueprint.
-      - key: NEXT_PUBLIC_SUPABASE_URL
-        sync: false
-      - key: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
-        sync: false
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SECRET_KEY

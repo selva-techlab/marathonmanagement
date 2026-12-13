@@ -3,13 +3,12 @@ import type { ComponentChildren } from 'preact'
 import { renderToString } from 'preact-render-to-string'
 import { CSS, PRELOAD, SCRIPT } from './generated'
 
+export { longDate } from './format'
+
 /** What the browser uses: an absolute address, or "/api" when Next.js forwards to the API (see next.config.ts). */
 export const PUBLIC_API = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8787').replace(/\/$/, '')
 /** What this server uses. A path means nothing here, so it goes straight to the API process. */
 export const API_URL = PUBLIC_API.startsWith('/') ? (process.env.API_INTERNAL_URL ?? 'http://127.0.0.1:8787') : PUBLIC_API
-
-export const longDate = (iso: string) =>
-  new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
 
 /** A complete HTML page without the Next.js/React runtime. CSS is inline, so it draws after one round trip. */
 export function htmlPage(body: ComponentChildren, o: {
@@ -34,6 +33,7 @@ export function htmlPage(body: ComponentChildren, o: {
       <body>
         {process.env.NEXT_PUBLIC_DEMO === '1' && <p class="demo-bar">Demo: sample data only. No real money is taken and no messages are sent. Do not enter real personal details.</p>}
         {body}
+        <Footer clearBar={!!o.boot} />
         {o.boot && <script id="boot" type="application/json" dangerouslySetInnerHTML={{ __html: JSON.stringify(o.boot).replace(/</g, '\\u003c') }} />}
       </body>
     </html>)
@@ -41,6 +41,14 @@ export function htmlPage(body: ComponentChildren, o: {
     status: o.status ?? 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': o.cache },
   })
 }
+
+/** `clearBar` leaves room for the fixed payment bar on phones. */
+const Footer = ({ clearBar }: { clearBar: boolean }) => (
+  <footer class={`mx-auto flex max-w-5xl flex-wrap gap-x-5 gap-y-1 border-t border-line px-4 pt-4 text-sm print:hidden ${clearBar ? 'pb-36 lg:pb-6' : 'mt-8 pb-6'}`}>
+    {[['/', 'Register'], ['/route', 'Route'], ['/volunteer', 'Volunteer at the event'], ['/organiser', 'Organiser Login']].map(([href, text]) =>
+      <a key={href} class="inline-flex min-h-10 items-center font-semibold text-link underline" href={href}>{text}</a>)}
+  </footer>
+)
 
 /** Running-track lanes, a finish line and a bib. Decoration, so hidden from screen readers and small phones. */
 const Lanes = ({ bib }: { bib: string }) => (
@@ -66,7 +74,8 @@ export const Hero = ({ title, bib, children }: { title: string; bib?: string; ch
     <div class="border-b-[3px] border-acc print:hidden">
       <div class="mx-auto flex min-h-15 max-w-5xl items-center gap-2 px-4">
         <a href="/" class="flex min-h-11 flex-1 items-center gap-2 font-display text-2xl font-extrabold"><img src="/icon.svg" alt="" width="36" height="36" />Register</a>
-        <a href="/volunteer" class="inline-flex min-h-11 items-center rounded-full bg-white px-4 text-sm font-semibold text-[#a8341f]">Volunteer</a>
+        <a href="/route" class="inline-flex min-h-11 items-center px-3 font-semibold underline-offset-4 hover:underline">Route</a>
+        <a href="/organiser" class="inline-flex min-h-11 items-center rounded-full bg-white px-4 text-sm font-semibold text-[#a8341f]">Organiser Login</a>
       </div>
     </div>
     <div class={`mx-auto px-4 ${bib ? 'grid max-w-5xl items-center gap-6 md:grid-cols-[1.2fr_1fr]' : 'max-w-xl'}`}>

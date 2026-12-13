@@ -1,4 +1,4 @@
-import { cleanName, SCANNER_ROLES, SIZES, VOLUNTEER_ROLES, type VolunteerRole } from '@marathon/shared'
+import { cleanName, SCANNER_ROLES, VOLUNTEER_ROLES, type VolunteerRole } from '@marathon/shared'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
@@ -6,7 +6,8 @@ import { hashPin, pinMatches, requireVolunteer, volunteerToken, type VolunteerVa
 import type { Deps } from '../context'
 import { withRetry } from '../db'
 import { ApiError } from '../errors'
-import { phoneSchema } from './public'
+import { phoneSchema, sizeSchema } from '../http'
+import { perIp } from '../ratelimit'
 
 const PAGE = 1000
 const pin = z.string().regex(/^\d{6}$/, 'The PIN has 6 digits')
@@ -15,7 +16,7 @@ export function volunteerRoutes(deps: Deps) {
   const { env, sql } = deps
   const app = new Hono()
 
-  app.post('/volunteers', async (c) => {
+  app.post('/volunteers', perIp(deps, 'volunteer', 100, 15), async (c) => {
     const v = z.object({
       full_name: z.string().transform(cleanName).pipe(z.string().min(2).max(100)),
       phone: phoneSchema,
@@ -30,7 +31,7 @@ export function volunteerRoutes(deps: Deps) {
     return c.json({ status: 'PENDING' }, 201)
   })
 
-  app.post('/volunteers/login', async (c) => {
+  app.post('/volunteers/login', perIp(deps, 'volunteer-login', 100, 15), async (c) => {
     const body = z.object({ phone: phoneSchema, pin }).parse(await c.req.json())
     const [v] = await sql`
       select id, full_name, role, status, pin_hash, coalesce(locked_until > now(), false) as locked
@@ -45,7 +46,7 @@ export function volunteerRoutes(deps: Deps) {
     }
     if (v.status !== 'APPROVED')
       throw new ApiError(403, 'NOT_APPROVED', v.status === 'PENDING'
-        ? 'An organizer has not approved you yet.' : 'An organizer declined this registration.')
+        ? 'An organiser has not approved you yet.' : 'An organiser declined this registration.')
     if (!SCANNER_ROLES.includes(v.role))
       throw new ApiError(403, 'WRONG_ROLE', 'You are approved. The scanner is only for bib and T-shirt counters.')
     await sql`update volunteers set failed_attempts = 0, locked_until = null where id = ${v.id}`
@@ -79,7 +80,7 @@ export function volunteerRoutes(deps: Deps) {
       from participants p join registration_orders o on o.id = p.order_id join race_categories c on c.id = p.category_id
       where p.state = 'CONFIRMED' and ${condition}
       order by p.updated_at, p.id limit ${PAGE}`
-    const stock = await sql`select size, available, physical_remaining from tshirt_reconciliation order by size`
+    const stock = await sql`select size, available, physical_remaining from tshirt_reconciliation where active order by sort_order, size`
     const last = runners.at(-1)
     return c.json({ runners, stock, cursor: last ? `${last.updated_at}|${last.id}` : cursor, more: runners.length === PAGE })
   })
@@ -91,7 +92,7 @@ export function volunteerRoutes(deps: Deps) {
         participant_id: z.uuid(),
         action: z.enum(['HANDOVER', 'EXCHANGE']),
         bib_handed: z.boolean(),
-        tshirt_size: z.enum(SIZES).nullable(),
+        tshirt_size: sizeSchema.nullable(),
         handed_over_at: z.iso.datetime(),
       })).min(1).max(100),
     }).parse(await c.req.json())

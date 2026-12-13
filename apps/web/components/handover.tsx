@@ -1,5 +1,5 @@
 'use client'
-import { SIZES, type ExpoRunner, type HandoverEvent, type Size } from '@marathon/shared'
+import { type ExpoRunner, type HandoverEvent, type Size } from '@marathon/shared'
 import { useState } from 'react'
 import { recordHandovers, type StockRow } from '@/lib/expo-db'
 import { Notice, Tag } from './ui'
@@ -86,9 +86,9 @@ export function Handover({ runners, duty, stock, onGroup, onClose }: {
             {((d.shirt && c.on) || c.exchange) && (
               <label className="mt-3 flex items-center gap-3">
                 <span className="font-semibold">{c.exchange ? 'New size' : 'Size given'}</span>
-                <select className="field flex-1" value={c.size} onChange={(e) => set(r.id, { size: e.target.value as Size })}>
+                <select className="field flex-1" value={c.size} onChange={(e) => set(r.id, { size: e.target.value })}>
                   <option value="" disabled>Choose</option>
-                  {SIZES.map((s) => {
+                  {[...new Set([...stock.map((x) => x.size), r.tshirt_size])].map((s) => {
                     const spare = stock.find((x) => x.size === s)?.available
                     return <option key={s} value={s}>{s}{spare !== undefined && ` (${Math.max(0, spare)} spare)`}</option>
                   })}

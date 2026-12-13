@@ -1,8 +1,8 @@
 'use client'
-import { SIZES, type Size } from '@marathon/shared'
+import type { Size } from '@marathon/shared'
 import { useState, type FormEvent } from 'react'
 import { Notice, Tag } from '../ui'
-import { adminApi, useAction, useAdmin, when } from './session'
+import { orgApi, useAction, useOrg, when } from './session'
 
 interface Row {
   size: Size
@@ -10,11 +10,11 @@ interface Row {
   damaged_or_buffer: number
   reserved_count: number
   distributed_count: number
-  distributed_vs_reserved: number
   awaiting_pickup: number
   net_swaps: number
   physical_remaining: number
   available: number
+  demand: number
   is_low: boolean
 }
 interface Swap { id: string; full_name: string; bib_number: string | null; tshirt_size: Size; payer_phone: string }
@@ -24,10 +24,10 @@ interface Conflict {
 }
 
 type Column = Exclude<keyof Row, 'size' | 'is_low'>
+/** Stock, demand, issued, balance; then what explains them. */
 const COLUMNS: [Column, string, 'signed'?][] = [
-  ['total_ordered', 'Received'], ['damaged_or_buffer', 'Damaged or held'], ['reserved_count', 'Reserved (paid)'], ['distributed_count', 'Given out'],
-  ['distributed_vs_reserved', 'Given minus reserved', 'signed'], ['awaiting_pickup', 'Still to collect'], ['net_swaps', 'Net swaps', 'signed'],
-  ['physical_remaining', 'On the shelf'], ['available', 'Spare'],
+  ['total_ordered', 'Stock'], ['demand', 'Registered demand'], ['distributed_count', 'Issued'], ['available', 'Balance'],
+  ['damaged_or_buffer', 'Damaged or held'], ['physical_remaining', 'On the shelf'], ['awaiting_pickup', 'Still to collect'], ['net_swaps', 'Net swaps', 'signed'],
 ]
 const show = (n: number, signed?: string) => (n < 0 ? `−${-n}` : signed && n > 0 ? `+${n}` : String(n))
 
@@ -39,18 +39,20 @@ function status(r: Row): [string, 'ok' | 'warn' | 'bad'] {
 }
 
 export function Stock() {
-  const { data, error, reload } = useAdmin<{ sizes: Row[]; swaps: Swap[]; conflicts: Conflict[] }>('/stock')
+  const { data, error, reload } = useOrg<{ sizes: Row[]; swaps: Swap[]; conflicts: Conflict[]; threshold: number }>('/stock')
   const [editing, setEditing] = useState<Size | null>(null)
   const [note, setNote] = useState('')
   if (error) return <Notice tone="bad">{error}</Notice>
   if (!data) return <p>Loading…</p>
+  const low = data.sizes.filter((r) => r.is_low)
 
   return (
     <div className="space-y-6">
       {note && <Notice tone="ok">{note}</Notice>}
+      {low.length > 0 && <Notice tone="warn"><strong>Low stock:</strong> {low.map((r) => `${r.size} (${show(r.available)} left)`).join(', ')}.</Notice>}
       <section className="panel overflow-x-auto">
         <div className="mb-2 flex items-center justify-between gap-3">
-          <h2 className="text-2xl">T-shirt reconciliation</h2>
+          <h2 className="text-2xl">T-shirt stock</h2>
           <button className="btn-plain btn-small" onClick={() => void reload()}>Refresh</button>
         </div>
         <table className="w-full min-w-[60rem] tabular-nums">
@@ -78,7 +80,8 @@ export function Stock() {
               {COLUMNS.map(([k, , signed]) => <td key={k} className="px-2 text-right">{show(data.sizes.reduce((n, r) => n + r[k], 0), signed)}</td>)}<td /><td /></tr>
           </tfoot>
         </table>
-        <p className="mt-3 text-sm text-muted">Net swaps: +3 means three more of this size were given out than those runners registered for. Spare is what is on the shelf after keeping one for everyone still to collect.</p>
+        <p className="mt-3 text-sm text-muted">Balance is what can still be promised: the stock, less damaged ones, less one for everybody who registered. Net swaps +3 means three more of this size were issued than its runners registered for.</p>
+        <Threshold value={data.threshold} reload={reload} />
       </section>
 
       <section className="panel">
@@ -108,6 +111,22 @@ export function Stock() {
   )
 }
 
+function Threshold({ value, reload }: { value: number; reload: () => Promise<void> }) {
+  const { busy, error, run } = useAction()
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const threshold = Number(new FormData(e.currentTarget).get('threshold'))
+    void run(async () => { await orgApi('/stock-threshold', { method: 'PUT', body: { threshold } }); await reload() })
+  }
+  return (
+    <form onSubmit={submit} className="mt-4 flex flex-wrap items-center gap-3">
+      <label className="flex flex-wrap items-center gap-2">Warn when the balance of a size falls below <input name="threshold" type="number" min="0" className="field w-24" defaultValue={value} required /></label>
+      <button className="btn-plain btn-small" disabled={busy}>Save</button>
+      {error && <Notice tone="bad">{error}</Notice>}
+    </form>
+  )
+}
+
 function EditRow({ row, onDone }: { row: Row; onDone: (message?: string) => void }) {
   const { busy, error, run } = useAction()
   const submit = (e: FormEvent<HTMLFormElement>) => {
@@ -115,7 +134,7 @@ function EditRow({ row, onDone }: { row: Row; onDone: (message?: string) => void
     const f = new FormData(e.currentTarget)
     void run(async () => {
       const body = { total_ordered: Number(f.get('total')), damaged_or_buffer: Number(f.get('damaged')) }
-      const { newly_reserved: n } = await adminApi<{ newly_reserved: number }>(`/stock/${row.size}`, { method: 'PUT', body })
+      const { newly_reserved: n } = await orgApi<{ newly_reserved: number }>(`/stock/${encodeURIComponent(row.size)}`, { method: 'PUT', body })
       onDone(`${row.size} stock saved.${n ? ` ${n} waiting ${n === 1 ? 'runner now has' : 'runners now have'} a T-shirt.` : ''}`)
     })
   }
@@ -124,7 +143,7 @@ function EditRow({ row, onDone }: { row: Row; onDone: (message?: string) => void
       <th className="py-2 pl-2 text-left">{row.size}</th>
       <td colSpan={COLUMNS.length + 2} className="p-2">
         <form onSubmit={submit} className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2">Received <input name="total" type="number" min="0" className="field w-28" defaultValue={row.total_ordered} required autoFocus /></label>
+          <label className="flex items-center gap-2">Stock received <input name="total" type="number" min="0" className="field w-28" defaultValue={row.total_ordered} required autoFocus /></label>
           <label className="flex items-center gap-2 whitespace-nowrap">Damaged or held <input name="damaged" type="number" min="0" className="field w-28" defaultValue={row.damaged_or_buffer} required /></label>
           <button className="btn" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
           <button type="button" className="btn-plain" onClick={() => onDone()}>Cancel</button>
@@ -139,7 +158,7 @@ function SwapRow({ swap: s, sizes, reload }: { swap: Swap; sizes: Row[]; reload:
   const { busy, error, run } = useAction()
   const [size, setSize] = useState('')
   const reserve = () => void run(async () => {
-    await adminApi(`/participants/${s.id}/size`, { body: { size } })
+    await orgApi(`/participants/${s.id}/size`, { body: { size } })
     await reload()
   })
   return (
@@ -148,9 +167,9 @@ function SwapRow({ swap: s, sizes, reload }: { swap: Swap; sizes: Row[]; reload:
         <p className="min-w-56 flex-1"><strong>{s.bib_number} {s.full_name}</strong>, wanted {s.tshirt_size}. <a className="text-link underline" href={`tel:+91${s.payer_phone}`}>{s.payer_phone}</a></p>
         <select className="field max-w-44" aria-label={`New size for ${s.full_name}`} value={size} onChange={(e) => setSize(e.target.value)}>
           <option value="">New size</option>
-          {SIZES.map((x) => {
-            const spare = Math.max(0, sizes.find((r) => r.size === x)?.available ?? 0)
-            return <option key={x} value={x} disabled={!spare}>{x} ({spare} spare)</option>
+          {sizes.map((x) => {
+            const spare = Math.max(0, x.available)
+            return <option key={x.size} value={x.size} disabled={!spare}>{x.size} ({spare} left)</option>
           })}
         </select>
         <button className="btn" disabled={busy || !size} onClick={reserve}>Reserve</button>

@@ -1,9 +1,12 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import type { VolunteerRole } from '@marathon/shared'
+import type { Context } from 'hono'
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { createMiddleware } from 'hono/factory'
 import { sign, verify } from 'hono/jwt'
 import type { Deps } from './context'
+import type { Env } from './env'
 import { ApiError } from './errors'
 
 const scryptAsync = promisify(scrypt) as (pin: string, salt: string, len: number) => Promise<Buffer>
@@ -22,30 +25,55 @@ const bearer = (header: string | undefined) => {
   return header.slice(7)
 }
 
-// ------------------------------------------------------------- organizers -----
-export type AdminVars = { Variables: { admin: string } }
+// ------------------------------------------------------------- organisers -----
+export type Role = 'ADMIN' | 'VOLUNTEER'
+export interface Organiser { user_id: string; email: string; full_name: string; role: Role }
+export type OrgVars = { Variables: { me: Organiser; actor: string } }
 
-/** A valid Supabase Auth session whose user is listed in admin_users. */
-export function requireAdmin({ supabase, sql }: Deps) {
-  // Remembered for a minute, so a dashboard load does not call Supabase Auth ten times.
-  const cache = new Map<string, { email: string; until: number }>()
-  return createMiddleware<AdminVars>(async (c, next) => {
-    const token = bearer(c.req.header('authorization'))
-    const key = createHash('sha256').update(token).digest('hex')
-    let hit = cache.get(key)
-    if (!hit || hit.until < Date.now()) {
-      const { data, error } = await supabase.auth.getUser(token)
-      if (error || !data.user) throw new ApiError(401, 'SIGN_IN_REQUIRED', 'Your session has ended. Sign in again.')
-      const [row] = await sql`select email from admin_users where user_id = ${data.user.id}`
-      if (!row) throw new ApiError(403, 'NOT_AN_ORGANIZER', 'This account has no organizer access.')
-      hit = { email: row.email, until: Date.now() + 60_000 }
-      if (cache.size > 500) cache.clear()
-      cache.set(key, hit)
-    }
-    c.set('admin', hit.email)
-    await next()
-  })
+const COOKIE = 'organiser'
+const SESSION_HOURS = 12
+const sha = (token: string) => createHash('sha256').update(token).digest('hex')
+const cookieOptions = (env: Env) =>
+  ({ path: '/', httpOnly: true, secure: env.WEB_ORIGIN.startsWith('https:'), sameSite: 'Strict', maxAge: SESSION_HOURS * 3600 }) as const
+
+/** The browser gets a random token it cannot read from a script; the table keeps only its hash. */
+export async function startSession(c: Context, { sql, env }: Deps, userId: string) {
+  const token = randomBytes(32).toString('base64url')
+  await sql`delete from organiser_sessions where expires_at < now()`
+  await sql`insert into organiser_sessions (token_hash, user_id, expires_at)
+    values (${sha(token)}, ${userId}, now() + make_interval(hours => ${SESSION_HOURS}))`
+  setCookie(c, COOKIE, token, cookieOptions(env))
 }
+export async function endSession(c: Context, { sql, env }: Deps) {
+  const token = getCookie(c, COOKIE)
+  if (token) await sql`delete from organiser_sessions where token_hash = ${sha(token)}`
+  deleteCookie(c, COOKIE, cookieOptions(env))
+}
+
+/** For every organiser address, sign-in and sign-out included. */
+export const ownSiteOnly = ({ env }: Deps) => createMiddleware(async (c, next) => {
+  // SameSite=Strict already keeps other sites out; this covers a sibling subdomain.
+  const origin = c.req.header('origin')
+  if (origin && origin !== env.WEB_ORIGIN && c.req.method !== 'GET') throw new ApiError(403, 'WRONG_ORIGIN', 'This request did not come from the organiser portal.')
+  await next()
+})
+
+/** Checked in the database on every call, so removing an organiser takes effect at once. */
+export const requireOrganiser = ({ sql }: Deps) => createMiddleware<OrgVars>(async (c, next) => {
+  const token = getCookie(c, COOKIE)
+  const [me] = token ? await sql<Organiser[]>`
+    select o.user_id, o.email, o.full_name, o.role from organiser_sessions s join organisers o using (user_id)
+    where s.token_hash = ${sha(token)} and s.expires_at > now() and o.active` : []
+  if (!me) throw new ApiError(401, 'SIGN_IN_REQUIRED', 'Sign in to continue.')
+  c.set('me', me)
+  c.set('actor', me.email)
+  c.header('cache-control', 'no-store')
+  await next()
+})
+export const adminOnly = createMiddleware<OrgVars>(async (c, next) => {
+  if (c.get('me').role !== 'ADMIN') throw new ApiError(403, 'ADMIN_ONLY', 'Only an Admin can do this.')
+  await next()
+})
 
 // ------------------------------------------------------------- volunteers -----
 const TOKEN_DAYS = 5 // outlasts the expo, so nobody is signed out while offline
@@ -64,9 +92,9 @@ export function requireVolunteer({ env, sql }: Deps, roles: VolunteerRole[]) {
     } catch {
       throw new ApiError(401, 'SIGN_IN_REQUIRED', 'Sign in again to keep syncing.')
     }
-    // Checked on every call, so an organizer can cut off a lost phone at once.
+    // Checked on every call, so an organiser can cut off a lost phone at once.
     const [v] = await sql`select role, status from volunteers where id = ${id}`
-    if (v?.status !== 'APPROVED') throw new ApiError(401, 'SIGN_IN_REQUIRED', 'An organizer has removed this volunteer’s access.')
+    if (v?.status !== 'APPROVED') throw new ApiError(401, 'SIGN_IN_REQUIRED', 'An organiser has removed this volunteer’s access.')
     if (!roles.includes(v.role)) throw new ApiError(403, 'WRONG_ROLE', 'Only bib and T-shirt counter volunteers can use the scanner.')
     c.set('volunteerId', id)
     await next()
